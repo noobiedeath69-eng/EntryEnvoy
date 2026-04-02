@@ -3,6 +3,7 @@ import type { IRouter } from "express";
 import { db } from "@workspace/db";
 import { botResponseConfigs } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import roleMappingsRouter from "./role-mappings.js";
 
 const router: IRouter = Router();
 
@@ -66,5 +67,7 @@ router.put("/responses/:key", async (req, res) => {
     res.status(500).json({ error: (e as Error).message });
   }
 });
+
+router.use("/role-mappings", roleMappingsRouter);
 
 export default router;

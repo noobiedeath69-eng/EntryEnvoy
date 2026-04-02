@@ -101,6 +101,15 @@ export const terminalMessages = pgTable("terminal_messages", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const classRoleMappings = pgTable("class_role_mappings", {
+  id: serial("id").primaryKey(),
+  guildId: text("guild_id").notNull(),
+  optionName: text("option_name").notNull(),
+  roleId: text("role_id").notNull(),
+  roleName: text("role_name"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const loginLogs = pgTable("login_logs", {
   id: serial("id").primaryKey(),
   username: text("username").notNull(),
@@ -126,3 +135,4 @@ export type BotResponseConfig = typeof botResponseConfigs.$inferSelect;
 export type TerminalChat = typeof terminalChats.$inferSelect;
 export type TerminalMessage = typeof terminalMessages.$inferSelect;
 export type LoginLog = typeof loginLogs.$inferSelect;
+export type ClassRoleMapping = typeof classRoleMappings.$inferSelect;
