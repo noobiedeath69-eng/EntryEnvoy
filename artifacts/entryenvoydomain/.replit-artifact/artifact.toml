@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "EntryEnvoy Dashboard"
+version = "1.0.0"
+id = "artifacts/entryenvoydomain"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 22583
+
+[services.development]
+run = "pnpm --filter @workspace/entryenvoydomain run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/entryenvoydomain", "run", "build" ]
+publicDir = "artifacts/entryenvoydomain/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22583"
+BASE_PATH = "/"
