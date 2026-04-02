@@ -1,96 +1,116 @@
-# Workspace
+# EntryEnvoy-Bot / BEACON-2 Command System
 
-## Overview
+## Project Overview
 
-pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
+A fully integrated Discord bot system (BEACON-2 / EntryEnvoy) with an Express API backend and React/Vite admin dashboard.
 
-## Stack
+## Architecture
 
-- **Monorepo tool**: pnpm workspaces
-- **Node.js version**: 24
-- **Package manager**: pnpm
-- **TypeScript version**: 5.9
-- **API framework**: Express 5
-- **Database**: PostgreSQL + Drizzle ORM
-- **Validation**: Zod (`zod/v4`), `drizzle-zod`
-- **API codegen**: Orval (from OpenAPI spec)
-- **Build**: esbuild (CJS bundle)
+### Artifacts
 
-## Structure
+| Artifact | Port | Purpose |
+|---|---|---|
+| `artifacts/entryenvoydomain` | 22583 | React/Vite admin dashboard (terminal green theme) |
+| `artifacts/api-server` | 8080 | Express API server |
+| `artifacts/discord-bot` | — | Discord bot (background service, no HTTP port) |
 
-```text
-artifacts-monorepo/
-├── artifacts/              # Deployable applications
-│   └── api-server/         # Express API server
-├── lib/                    # Shared libraries
-│   ├── api-spec/           # OpenAPI spec + Orval codegen config
-│   ├── api-client-react/   # Generated React Query hooks
-│   ├── api-zod/            # Generated Zod schemas from OpenAPI
-│   └── db/                 # Drizzle ORM schema + DB connection
-├── scripts/                # Utility scripts (single workspace package)
-│   └── src/                # Individual .ts scripts, run via `pnpm --filter @workspace/scripts run <script>`
-├── pnpm-workspace.yaml     # pnpm workspace (artifacts/*, lib/*, lib/integrations/*, scripts)
-├── tsconfig.base.json      # Shared TS options (composite, bundler resolution, es2022)
-├── tsconfig.json           # Root TS project references
-└── package.json            # Root package with hoisted devDeps
+### Libraries
+
+- `lib/db` — Drizzle ORM + PostgreSQL schema
+- `lib/api-spec` — OpenAPI spec + codegen
+- `lib/api-client-react` — Generated React Query hooks
+
+## Database Schema (lib/db/src/schema/bot.ts)
+
+| Table | Purpose |
+|---|---|
+| `bot_config` | Per-guild bot configuration (results channel, default role) |
+| `enlistments` | Completed enlistments roster |
+| `enlistment_sessions` | Active enlistment flows (transient) |
+| `lore_docs` | Indexed lore documents for AI responses |
+| `whitelist` | Whitelisted users/roles |
+| `bot_memory` | Persistent AI memory |
+| `message_activity` | Guild message monitoring log |
+| `bot_response_configs` | Editable bot response templates |
+| `terminal_chats` | Code terminal chat sessions |
+| `terminal_messages` | Code terminal chat messages |
+| `login_logs` | Dashboard authentication audit log |
+
+## Authentication (Dashboard)
+
+Two hardcoded roles:
+- **SENTINEL** — Full access (config, logs, all pages)
+- **GUEST** — Limited access (commslink, lore, terminal only)
+
+Credentials are validated in `artifacts/api-server/src/routes/auth/index.ts`.
+
+## API Routes
+
+| Route | Purpose |
+|---|---|
+| `POST /api/auth/login` | Dashboard authentication |
+| `GET /api/bot/status` | Discord bot online status |
+| `GET /api/bot/guilds` | List guilds the bot is in |
+| `GET /api/bot/guilds/:id/channels` | List text channels |
+| `GET /api/bot/guilds/:id/members` | List members |
+| `POST /api/bot/guilds/:guildId/channels/:channelId/send` | Broadcast message |
+| `POST /api/bot/dm/:userId` | Send direct message |
+| `GET /api/bot/enlistments` | All enlistments |
+| `GET /api/lore` | List lore docs |
+| `GET /api/logs/logins` | Authentication logs |
+| `GET /api/config/responses` | Bot response configs |
+| `PUT /api/config/responses` | Bulk update configs |
+| `PUT /api/config/responses/:key` | Update single config |
+| `POST /api/ai/code-terminal` | AI completion (no conversation) |
+| `GET /api/terminal/chats` | List code terminal chats |
+| `POST /api/terminal/chats` | Create new chat |
+| `DELETE /api/terminal/chats/:id` | Delete chat |
+| `GET /api/terminal/chats/:id/messages` | Get messages |
+| `POST /api/terminal/chats/:id/send` | Send message + get AI reply |
+
+## Discord Bot Commands
+
+- `!enlist @user` / `!invite @user` / `!recruit @user` — Initiate DM enlistment for a user
+- Responding to DMs while in session — Enlistment flow (codename → division select → confirm)
+- DMs outside session — AI inquiry response using lore + gpt-5-mini
+
+## Bot Configuration Syntax
+
+In `phase2_message`, use `!Option! DivisionName` markers on separate lines to define division options:
+```
+!Option! Infantry Division
+!Option! Intelligence Corps
 ```
 
-## TypeScript & Composite Projects
+## Environment Variables / Secrets
 
-Every package extends `tsconfig.base.json` which sets `composite: true`. The root `tsconfig.json` lists all packages as project references. This means:
+| Key | Purpose |
+|---|---|
+| `DISCORD_BOT_TOKEN` | Discord bot authentication |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `AI_INTEGRATIONS_OPENAI_BASE_URL` | Replit AI integrations (auto-set) |
+| `AI_INTEGRATIONS_OPENAI_API_KEY` | Replit AI integrations (auto-set) |
+| `SESSION_SECRET` | Express session secret |
 
-- **Always typecheck from the root** — run `pnpm run typecheck` (which runs `tsc --build --emitDeclarationOnly`). This builds the full dependency graph so that cross-package imports resolve correctly. Running `tsc` inside a single package will fail if its dependencies haven't been built yet.
-- **`emitDeclarationOnly`** — we only emit `.d.ts` files during typecheck; actual JS bundling is handled by esbuild/tsx/vite...etc, not `tsc`.
-- **Project references** — when package A depends on package B, A's `tsconfig.json` must list B in its `references` array. `tsc --build` uses this to determine build order and skip up-to-date packages.
+## AI Models Used
 
-## Root Scripts
+- `gpt-5-mini` — Discord inquiry responses (cost-efficient)
+- `gpt-5.2` — Code Terminal AI (most capable)
 
-- `pnpm run build` — runs `typecheck` first, then recursively runs `build` in all packages that define it
-- `pnpm run typecheck` — runs `tsc --build --emitDeclarationOnly` using project references
+## Frontend Pages
 
-## Packages
+| Route | Component | Access |
+|---|---|---|
+| `/` | Dashboard | All |
+| `/commslink` | Commslink (Discord interface) | All |
+| `/lore` | Lore Databanks | All |
+| `/terminal` | Code Terminal | All |
+| `/config` | Configuration | SENTINEL only |
+| `/logs` | Access Logs | SENTINEL only |
 
-### `artifacts/api-server` (`@workspace/api-server`)
+## Design
 
-Express 5 API server. Routes live in `src/routes/` and use `@workspace/api-zod` for request and response validation and `@workspace/db` for persistence.
-
-- Entry: `src/index.ts` — reads `PORT`, starts Express
-- App setup: `src/app.ts` — mounts CORS, JSON/urlencoded parsing, routes at `/api`
-- Routes: `src/routes/index.ts` mounts sub-routers; `src/routes/health.ts` exposes `GET /health` (full path: `/api/health`)
-- Depends on: `@workspace/db`, `@workspace/api-zod`
-- `pnpm --filter @workspace/api-server run dev` — run the dev server
-- `pnpm --filter @workspace/api-server run build` — production esbuild bundle (`dist/index.cjs`)
-- Build bundles an allowlist of deps (express, cors, pg, drizzle-orm, zod, etc.) and externalizes the rest
-
-### `lib/db` (`@workspace/db`)
-
-Database layer using Drizzle ORM with PostgreSQL. Exports a Drizzle client instance and schema models.
-
-- `src/index.ts` — creates a `Pool` + Drizzle instance, exports schema
-- `src/schema/index.ts` — barrel re-export of all models
-- `src/schema/<modelname>.ts` — table definitions with `drizzle-zod` insert schemas (no models definitions exist right now)
-- `drizzle.config.ts` — Drizzle Kit config (requires `DATABASE_URL`, automatically provided by Replit)
-- Exports: `.` (pool, db, schema), `./schema` (schema only)
-
-Production migrations are handled by Replit when publishing. In development, we just use `pnpm --filter @workspace/db run push`, and we fallback to `pnpm --filter @workspace/db run push-force`.
-
-### `lib/api-spec` (`@workspace/api-spec`)
-
-Owns the OpenAPI 3.1 spec (`openapi.yaml`) and the Orval config (`orval.config.ts`). Running codegen produces output into two sibling packages:
-
-1. `lib/api-client-react/src/generated/` — React Query hooks + fetch client
-2. `lib/api-zod/src/generated/` — Zod schemas
-
-Run codegen: `pnpm --filter @workspace/api-spec run codegen`
-
-### `lib/api-zod` (`@workspace/api-zod`)
-
-Generated Zod schemas from the OpenAPI spec (e.g. `HealthCheckResponse`). Used by `api-server` for response validation.
-
-### `lib/api-client-react` (`@workspace/api-client-react`)
-
-Generated React Query hooks and fetch client from the OpenAPI spec (e.g. `useHealthCheck`, `healthCheck`).
-
-### `scripts` (`@workspace/scripts`)
-
-Utility scripts package. Each script is a `.ts` file in `src/` with a corresponding npm script in `package.json`. Run scripts via `pnpm --filter @workspace/scripts run <script>`. Scripts can import any workspace package (e.g., `@workspace/db`) by adding it as a dependency in `scripts/package.json`.
+- Terminal green (#00ff41) on pure black
+- JetBrains Mono font throughout
+- Matrix/military aesthetic with scanline effects, glow text
+- No rounded corners (radius: 2px)
