@@ -1,6 +1,7 @@
 import { useAuth } from "@/context/AuthContext";
 import { useLocation, Link } from "wouter";
 import { useState } from "react";
+import EmergencyRevertModal from "@/components/EmergencyRevertModal";
 
 const NAV_ITEMS = [
   { path: "/", label: "DASHBOARD", icon: "◈", sentinel: false },
@@ -15,6 +16,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const { role, username, logout, isSentinel } = useAuth();
   const [location] = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const [showRevert, setShowRevert] = useState(false);
 
   const navItems = NAV_ITEMS.filter(item => !item.sentinel || isSentinel);
 
@@ -63,7 +65,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-border p-3">
+        <div className="border-t border-border p-3 space-y-2">
+          {isSentinel && (
+            <button
+              onClick={() => setShowRevert(true)}
+              title="Emergency Revert"
+              className={`w-full text-destructive/70 hover:text-destructive border border-destructive/30 hover:border-destructive/70 hover:bg-destructive/5 transition-colors text-xs tracking-wider flex items-center gap-2 px-2 py-1.5 ${collapsed ? "justify-center" : ""}`}
+            >
+              <span>⚠</span>
+              {!collapsed && <span className="truncate">EMERGENCY REVERT</span>}
+            </button>
+          )}
           <button
             onClick={logout}
             className={`w-full text-destructive/70 hover:text-destructive transition-colors text-xs tracking-wider text-left flex items-center gap-2 ${collapsed ? "justify-center" : ""}`}
@@ -78,6 +90,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <div className="absolute inset-0 scanline pointer-events-none z-50" />
         {children}
       </main>
+
+      {showRevert && <EmergencyRevertModal onClose={() => setShowRevert(false)} />}
     </div>
   );
 }
