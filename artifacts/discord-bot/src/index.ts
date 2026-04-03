@@ -182,9 +182,7 @@ async function handleDM(message: Message) {
     return;
   }
 
-  await message.reply(
-    "BEACON-2 STANDING BY.\n\n• To begin an inquiry session: type `/inquiry` or use the `/inquiry` slash command\n• To initiate enlistment: contact a staff member to run `!enlist @you`"
-  );
+  // No session active — do not respond to arbitrary DMs
 }
 
 client.on(Events.Error, (err) => {
