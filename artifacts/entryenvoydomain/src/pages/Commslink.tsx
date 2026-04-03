@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 interface Guild {
   id: string;
@@ -26,6 +26,99 @@ interface Enlistment {
   enlistedAt: string;
 }
 
+interface ChannelMessage {
+  id: string;
+  content: string;
+  timestamp: string;
+  author?: { id: string; username: string; avatar: string | null };
+}
+
+function discordError(status: number | null, body: any, fallback: string): string {
+  if (status === 403) return "Missing permissions — bot needs READ MESSAGE HISTORY in this channel.";
+  if (status === 401) return "Discord token rejected. Check DISCORD_BOT_TOKEN.";
+  if (status === 404) return "Channel not found (bot may not have access).";
+  const code = body?.details?.code;
+  if (code === 50001) return "Missing access to this channel.";
+  if (code === 50013) return "Missing READ MESSAGE HISTORY permission.";
+  const msg = body?.details?.message || body?.error;
+  if (typeof msg === "string" && msg.trim()) return msg;
+  return fallback;
+}
+
+function MessageList({
+  messages,
+  loading,
+  error,
+  onRefresh,
+  emptyText = "NO MESSAGES FOUND",
+}: {
+  messages: ChannelMessage[];
+  loading: boolean;
+  error: string;
+  onRefresh?: () => void;
+  emptyText?: string;
+}) {
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  return (
+    <div className="matrix-border bg-card flex flex-col overflow-hidden" style={{ minHeight: 200, maxHeight: 420 }}>
+      <div className="px-3 py-2 border-b border-border flex items-center justify-between flex-shrink-0">
+        <div className="text-[10px] text-muted-foreground tracking-widest uppercase">
+          {loading ? "SYNCING..." : `${messages.length} MESSAGE${messages.length !== 1 ? "S" : ""}`}
+        </div>
+        {onRefresh && (
+          <button
+            onClick={onRefresh}
+            disabled={loading}
+            className="text-[10px] text-muted-foreground hover:text-primary tracking-widest disabled:opacity-40 transition-colors"
+          >
+            ↻ REFRESH
+          </button>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {error && (
+          <div className="p-3 text-destructive text-[10px] font-mono bg-destructive/5 border-b border-border">
+            ⚠ {error}
+          </div>
+        )}
+        {!loading && messages.length === 0 && !error && (
+          <div className="p-6 text-center text-muted-foreground text-xs">{emptyText}</div>
+        )}
+        {loading && messages.length === 0 && (
+          <div className="p-6 text-center text-muted-foreground text-xs font-mono">&gt; LOADING<span className="animate-pulse">...</span></div>
+        )}
+        <div className="divide-y divide-border/30">
+          {messages.map(m => (
+            <div key={m.id} className="px-3 py-2 hover:bg-primary/5 transition-colors">
+              <div className="flex items-baseline justify-between gap-3 mb-0.5">
+                <span className="text-xs font-mono text-primary font-semibold">
+                  {m.author?.username ?? "UNKNOWN"}
+                  <span className="text-muted-foreground/60 font-normal text-[9px] ml-1">
+                    #{m.author?.id?.slice(-4) ?? "????"}
+                  </span>
+                </span>
+                <span className="text-[9px] font-mono text-muted-foreground flex-shrink-0">
+                  {new Date(m.timestamp).toLocaleString()}
+                </span>
+              </div>
+              <div className="text-xs font-mono text-foreground whitespace-pre-wrap break-words leading-relaxed">
+                {m.content || <span className="text-muted-foreground/50 italic text-[10px]">(no text — embed or attachment)</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div ref={bottomRef} />
+      </div>
+    </div>
+  );
+}
+
 export default function Commslink() {
   const [guilds, setGuilds] = useState<Guild[]>([]);
   const [selectedGuild, setSelectedGuild] = useState<string>("");
@@ -41,20 +134,110 @@ export default function Commslink() {
   const [feedback, setFeedback] = useState("");
   const [activeTab, setActiveTab] = useState<"broadcast" | "dm" | "enlistments">("enlistments");
 
+  const [channelHistory, setChannelHistory] = useState<ChannelMessage[]>([]);
+  const [channelHistoryLoading, setChannelHistoryLoading] = useState(false);
+  const [channelHistoryError, setChannelHistoryError] = useState("");
+  const [channelLimit, setChannelLimit] = useState(50);
+
+  const [dmHistory, setDmHistory] = useState<ChannelMessage[]>([]);
+  const [dmHistoryLoading, setDmHistoryLoading] = useState(false);
+  const [dmHistoryError, setDmHistoryError] = useState("");
+  const [dmLimit, setDmLimit] = useState(50);
+
   useEffect(() => {
     fetch("/api/bot/status").then(r => r.json()).then(setBotStatus).catch(() => {});
-    fetch("/api/bot/guilds").then(r => r.json()).then(setGuilds).catch(() => {});
+    fetch("/api/bot/guilds").then(r => r.json()).then((data: Guild[]) => {
+      setGuilds(data);
+      if (data.length === 1) setSelectedGuild(data[0].id);
+    }).catch(() => {});
     fetch("/api/bot/enlistments").then(r => r.json()).then(setEnlistments).catch(() => {});
   }, []);
 
   useEffect(() => {
     if (!selectedGuild) return;
-    fetch(`/api/bot/guilds/${selectedGuild}/channels`).then(r => r.json()).then((data: Channel[]) => {
-      setChannels(data.filter(c => c.type === 0));
-      setSelectedChannel("");
-    }).catch(() => {});
-    fetch(`/api/bot/guilds/${selectedGuild}/members`).then(r => r.json()).then(setMembers).catch(() => {});
+    fetch(`/api/bot/guilds/${selectedGuild}/channels`)
+      .then(r => r.json())
+      .then((data: Channel[]) => {
+        setChannels(data);
+        setSelectedChannel("");
+        setChannelHistory([]);
+      })
+      .catch(() => {});
+    fetch(`/api/bot/guilds/${selectedGuild}/members`)
+      .then(r => r.json())
+      .then(setMembers)
+      .catch(() => {});
   }, [selectedGuild]);
+
+  const textChannels = useMemo(() => channels.filter(c => c.type === 0), [channels]);
+
+  const sortedMembers = useMemo(
+    () =>
+      members
+        .filter(m => m.user)
+        .sort((a, b) => (a.user!.username < b.user!.username ? -1 : 1)),
+    [members]
+  );
+
+  async function loadChannelHistory(channelId?: string, limit?: number) {
+    const cid = channelId ?? selectedChannel;
+    const lim = limit ?? channelLimit;
+    if (!selectedGuild || !cid) return;
+    setChannelHistoryLoading(true);
+    setChannelHistoryError("");
+    try {
+      const resp = await fetch(`/api/bot/guilds/${selectedGuild}/channels/${cid}/messages?limit=${lim}`);
+      const body = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        throw new Error(discordError(resp.status, body, body?.error || "Failed to load history"));
+      }
+      setChannelHistory((body ?? []) as ChannelMessage[]);
+    } catch (e) {
+      setChannelHistory([]);
+      setChannelHistoryError((e as Error).message);
+    }
+    setChannelHistoryLoading(false);
+  }
+
+  async function loadDmHistory(userId?: string, limit?: number) {
+    const uid = userId ?? dmUserId;
+    const lim = limit ?? dmLimit;
+    if (!uid.trim()) return;
+    setDmHistoryLoading(true);
+    setDmHistoryError("");
+    try {
+      const resp = await fetch(`/api/bot/dm/${uid}/messages?limit=${lim}`);
+      const body = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        throw new Error(discordError(resp.status, body, body?.error || "Failed to load DM history"));
+      }
+      setDmHistory((body ?? []) as ChannelMessage[]);
+    } catch (e) {
+      setDmHistory([]);
+      setDmHistoryError((e as Error).message);
+    }
+    setDmHistoryLoading(false);
+  }
+
+  useEffect(() => {
+    if (activeTab !== "broadcast" || !selectedChannel) {
+      setChannelHistory([]);
+      setChannelHistoryError("");
+      return;
+    }
+    void loadChannelHistory(selectedChannel);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, selectedChannel, selectedGuild]);
+
+  useEffect(() => {
+    if (activeTab !== "dm" || !dmUserId.trim()) {
+      setDmHistory([]);
+      setDmHistoryError("");
+      return;
+    }
+    void loadDmHistory(dmUserId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, dmUserId]);
 
   async function sendChannelMsg() {
     if (!selectedChannel || !msgContent.trim()) return;
@@ -69,6 +252,7 @@ export default function Commslink() {
       if (!resp.ok) throw new Error("Failed");
       setFeedback("> MESSAGE TRANSMITTED SUCCESSFULLY.");
       setMsgContent("");
+      void loadChannelHistory();
     } catch {
       setFeedback("> ERROR: TRANSMISSION FAILED.");
     }
@@ -88,13 +272,13 @@ export default function Commslink() {
       if (!resp.ok) throw new Error("Failed");
       setFeedback("> DIRECT COMMUNICATION TRANSMITTED.");
       setDmContent("");
+      await new Promise(r => setTimeout(r, 800));
+      void loadDmHistory();
     } catch {
       setFeedback("> ERROR: DM TRANSMISSION FAILED.");
     }
     setSending(false);
   }
-
-  const textChannels = channels.filter(c => c.type === 0);
 
   return (
     <div className="p-6">
@@ -104,7 +288,11 @@ export default function Commslink() {
         <div className="mt-1 text-xs text-muted-foreground">
           BOT STATUS:{" "}
           <span className={botStatus?.online ? "text-primary" : "text-destructive/70"}>
-            {botStatus === null ? "QUERYING..." : botStatus?.online ? `ONLINE (${botStatus.username})` : "OFFLINE — DISCORD_BOT_TOKEN NOT SET"}
+            {botStatus === null
+              ? "QUERYING..."
+              : botStatus?.online
+                ? `ONLINE (${botStatus.username})`
+                : "OFFLINE — DISCORD_BOT_TOKEN NOT SET"}
           </span>
         </div>
       </div>
@@ -113,7 +301,7 @@ export default function Commslink() {
         {(["enlistments", "broadcast", "dm"] as const).map(tab => (
           <button
             key={tab}
-            onClick={() => setActiveTab(tab)}
+            onClick={() => { setActiveTab(tab); setFeedback(""); }}
             className={`text-xs tracking-widest uppercase px-3 py-1 transition-colors ${
               activeTab === tab
                 ? "text-primary border border-primary/50 bg-primary/10"
@@ -160,103 +348,184 @@ export default function Commslink() {
       )}
 
       {activeTab === "broadcast" && (
-        <div className="space-y-4 max-w-2xl">
-          <div className="space-y-3">
+        <div className="space-y-4 max-w-4xl">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
             <div>
-              <label className="block text-xs text-muted-foreground tracking-widest mb-1">SELECT SERVER</label>
+              <label className="block text-xs text-muted-foreground tracking-widest mb-1">SERVER</label>
               <select
                 value={selectedGuild}
                 onChange={e => setSelectedGuild(e.target.value)}
                 className="w-full bg-background border border-border text-primary text-xs px-3 py-2 font-mono"
               >
                 <option value="">-- SELECT GUILD --</option>
-                {guilds.map(g => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
+                {guilds.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </div>
-
-            {selectedGuild && (
-              <div>
-                <label className="block text-xs text-muted-foreground tracking-widest mb-1">SELECT CHANNEL</label>
-                <select
-                  value={selectedChannel}
-                  onChange={e => setSelectedChannel(e.target.value)}
-                  className="w-full bg-background border border-border text-primary text-xs px-3 py-2 font-mono"
-                >
-                  <option value="">-- SELECT CHANNEL --</option>
-                  {textChannels.map(c => (
-                    <option key={c.id} value={c.id}>#{c.name}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <div>
-              <label className="block text-xs text-muted-foreground tracking-widest mb-1">MESSAGE CONTENT</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs text-muted-foreground tracking-widest">CHANNEL</label>
+                {selectedChannel && (
+                  <div className="flex items-center gap-2">
+                    <label className="text-[10px] text-muted-foreground tracking-widest">SHOW</label>
+                    <select
+                      value={channelLimit}
+                      onChange={e => {
+                        const lim = Number(e.target.value);
+                        setChannelLimit(lim);
+                        if (selectedChannel) void loadChannelHistory(selectedChannel, lim);
+                      }}
+                      className="bg-background border border-border text-primary text-[10px] px-2 py-0.5 font-mono"
+                    >
+                      {[25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <select
+                value={selectedChannel}
+                onChange={e => setSelectedChannel(e.target.value)}
+                className="w-full bg-background border border-border text-primary text-xs px-3 py-2 font-mono"
+                disabled={!selectedGuild}
+              >
+                <option value="">-- SELECT CHANNEL --</option>
+                {textChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
+              </select>
+            </div>
+          </div>
+
+          {selectedChannel && (
+            <MessageList
+              messages={channelHistory}
+              loading={channelHistoryLoading}
+              error={channelHistoryError}
+              onRefresh={() => loadChannelHistory()}
+            />
+          )}
+
+          {selectedChannel && (
+            <div className="space-y-2 max-w-2xl">
+              <label className="block text-xs text-muted-foreground tracking-widest">BROADCAST MESSAGE</label>
               <textarea
                 value={msgContent}
                 onChange={e => setMsgContent(e.target.value)}
-                rows={4}
+                onKeyDown={e => { if (e.key === "Enter" && e.ctrlKey) sendChannelMsg(); }}
+                rows={3}
                 className="w-full bg-background border border-border text-primary placeholder:text-muted-foreground focus:border-primary focus:outline-none px-3 py-2 text-xs font-mono resize-none"
-                placeholder="Enter broadcast message..."
+                placeholder="Enter message... (Ctrl+Enter to send)"
               />
-            </div>
-
-            <button
-              onClick={sendChannelMsg}
-              disabled={sending || !selectedChannel || !msgContent.trim()}
-              className="bg-primary/10 border border-primary text-primary hover:bg-primary/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-4 py-2 text-xs font-mono tracking-widest uppercase"
-            >
-              {sending ? "TRANSMITTING..." : "BROADCAST MESSAGE"}
-            </button>
-          </div>
-
-          {feedback && (
-            <div className={`text-xs font-mono tracking-wider ${feedback.includes("ERROR") ? "text-destructive" : "text-primary"}`}>
-              {feedback}
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={sendChannelMsg}
+                  disabled={sending || !msgContent.trim()}
+                  className="bg-primary/10 border border-primary text-primary hover:bg-primary/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-4 py-2 text-xs font-mono tracking-widest uppercase"
+                >
+                  {sending ? "TRANSMITTING..." : "BROADCAST"}
+                </button>
+                {feedback && (
+                  <span className={`text-xs font-mono ${feedback.includes("ERROR") ? "text-destructive" : "text-primary"}`}>
+                    {feedback}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
       )}
 
       {activeTab === "dm" && (
-        <div className="space-y-4 max-w-2xl">
-          <div className="space-y-3">
+        <div className="space-y-4 max-w-4xl">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
             <div>
-              <label className="block text-xs text-muted-foreground tracking-widest mb-1">TARGET USER ID</label>
-              <input
-                type="text"
-                value={dmUserId}
-                onChange={e => setDmUserId(e.target.value)}
-                className="w-full bg-background border border-border text-primary placeholder:text-muted-foreground focus:border-primary focus:outline-none px-3 py-2 text-xs font-mono"
-                placeholder="Discord User ID (e.g. 1234567890)"
-              />
+              <label className="block text-xs text-muted-foreground tracking-widest mb-1">SERVER (for member list)</label>
+              <select
+                value={selectedGuild}
+                onChange={e => setSelectedGuild(e.target.value)}
+                className="w-full bg-background border border-border text-primary text-xs px-3 py-2 font-mono"
+              >
+                <option value="">-- SELECT GUILD --</option>
+                {guilds.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
             </div>
-
             <div>
-              <label className="block text-xs text-muted-foreground tracking-widest mb-1">MESSAGE CONTENT</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs text-muted-foreground tracking-widest">TARGET USER</label>
+                {dmUserId && (
+                  <div className="flex items-center gap-2">
+                    <label className="text-[10px] text-muted-foreground tracking-widest">SHOW</label>
+                    <select
+                      value={dmLimit}
+                      onChange={e => {
+                        const lim = Number(e.target.value);
+                        setDmLimit(lim);
+                        if (dmUserId) void loadDmHistory(dmUserId, lim);
+                      }}
+                      className="bg-background border border-border text-primary text-[10px] px-2 py-0.5 font-mono"
+                    >
+                      {[25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+              {sortedMembers.length > 0 ? (
+                <select
+                  value={dmUserId}
+                  onChange={e => setDmUserId(e.target.value)}
+                  className="w-full bg-background border border-border text-primary text-xs px-3 py-2 font-mono"
+                >
+                  <option value="">-- SELECT MEMBER --</option>
+                  {sortedMembers.map(m => (
+                    <option key={m.user!.id} value={m.user!.id}>
+                      {m.nick ? `${m.nick} (${m.user!.username})` : m.user!.username}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={dmUserId}
+                  onChange={e => setDmUserId(e.target.value)}
+                  className="w-full bg-background border border-border text-primary placeholder:text-muted-foreground focus:border-primary focus:outline-none px-3 py-2 text-xs font-mono"
+                  placeholder="Discord User ID"
+                />
+              )}
+            </div>
+          </div>
+
+          {dmUserId && (
+            <MessageList
+              messages={dmHistory}
+              loading={dmHistoryLoading}
+              error={dmHistoryError}
+              onRefresh={() => loadDmHistory()}
+              emptyText="NO DM HISTORY WITH THIS USER"
+            />
+          )}
+
+          {dmUserId && (
+            <div className="space-y-2 max-w-2xl">
+              <label className="block text-xs text-muted-foreground tracking-widest">MESSAGE</label>
               <textarea
                 value={dmContent}
                 onChange={e => setDmContent(e.target.value)}
-                rows={4}
+                onKeyDown={e => { if (e.key === "Enter" && e.ctrlKey) sendDM(); }}
+                rows={3}
                 className="w-full bg-background border border-border text-primary placeholder:text-muted-foreground focus:border-primary focus:outline-none px-3 py-2 text-xs font-mono resize-none"
-                placeholder="Enter direct message content..."
+                placeholder="Enter direct message... (Ctrl+Enter to send)"
               />
-            </div>
-
-            <button
-              onClick={sendDM}
-              disabled={sending || !dmUserId.trim() || !dmContent.trim()}
-              className="bg-primary/10 border border-primary text-primary hover:bg-primary/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-4 py-2 text-xs font-mono tracking-widest uppercase"
-            >
-              {sending ? "TRANSMITTING..." : "SEND DIRECT MESSAGE"}
-            </button>
-          </div>
-
-          {feedback && (
-            <div className={`text-xs font-mono tracking-wider ${feedback.includes("ERROR") ? "text-destructive" : "text-primary"}`}>
-              {feedback}
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={sendDM}
+                  disabled={sending || !dmContent.trim()}
+                  className="bg-primary/10 border border-primary text-primary hover:bg-primary/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-4 py-2 text-xs font-mono tracking-widest uppercase"
+                >
+                  {sending ? "TRANSMITTING..." : "SEND DIRECT MESSAGE"}
+                </button>
+                {feedback && (
+                  <span className={`text-xs font-mono ${feedback.includes("ERROR") ? "text-destructive" : "text-primary"}`}>
+                    {feedback}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
