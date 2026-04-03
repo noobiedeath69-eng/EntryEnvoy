@@ -5,12 +5,15 @@ import {
   Events,
   Message,
   ChannelType,
+  REST,
+  Routes,
+  SlashCommandBuilder,
 } from "discord.js";
 import { db } from "@workspace/db";
 import { botConfig, messageActivity } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { getSession, startEnlistmentSession, clearSession, handleEnlistmentDM } from "./enlistment.js";
-import { handleInquiry } from "./inquiry.js";
+import { isInquirySession, startInquirySession, endInquirySession, handleInquiry } from "./inquiry.js";
 import { getConfig } from "./config.js";
 
 const TOKEN = process.env.DISCORD_BOT_TOKEN;
@@ -30,9 +33,59 @@ const client = new Client({
   partials: [Partials.Channel, Partials.Message, Partials.User],
 });
 
-client.once(Events.ClientReady, (c) => {
+const inquiryCommand = new SlashCommandBuilder()
+  .setName("inquiry")
+  .setDescription("Start an AI inquiry session with BEACON-2 via DM");
+
+client.once(Events.ClientReady, async (c) => {
   console.log(`[BEACON-2] Online as ${c.user.tag} (${c.user.id})`);
   console.log(`[BEACON-2] Serving ${c.guilds.cache.size} guild(s)`);
+
+  try {
+    const rest = new REST({ version: "10" }).setToken(TOKEN!);
+    await rest.put(Routes.applicationCommands(c.user.id), {
+      body: [inquiryCommand.toJSON()],
+    });
+    console.log("[BEACON-2] Slash commands registered: /inquiry");
+  } catch (err: any) {
+    console.error("[BEACON-2] Failed to register slash commands:", err?.message ?? err);
+  }
+});
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isChatInputCommand()) return;
+
+  if (interaction.commandName === "inquiry") {
+    const userId = interaction.user.id;
+
+    if (isInquirySession(userId)) {
+      await interaction.reply({
+        content: "You already have an active inquiry session. Send your question via DM, or type `exit` to end the session.",
+        ephemeral: true,
+      });
+      return;
+    }
+
+    startInquirySession(userId);
+
+    try {
+      const user = interaction.user;
+      const dm = await user.createDM();
+      await dm.send(
+        "INQUIRY SESSION INITIATED. BEACON-2 INTELLIGENCE CORE ONLINE.\n\nYou may now ask any question. I will respond using available intelligence data.\n\nType `exit` at any time to end the session."
+      );
+      await interaction.reply({
+        content: "Inquiry session started. Check your DMs.",
+        ephemeral: true,
+      });
+    } catch {
+      endInquirySession(userId);
+      await interaction.reply({
+        content: "Unable to open DM. Please make sure you have DMs enabled from server members.",
+        ephemeral: true,
+      });
+    }
+  }
 });
 
 client.on(Events.MessageCreate, async (message: Message) => {
@@ -68,11 +121,10 @@ async function handleGuildMessage(message: Message) {
     } catch {}
   }
 
-  const prefixes = ["!enlist", "!invite", "!recruit"];
-  const content = message.content.toLowerCase().trim();
+  const content = message.content.trim();
 
-  if (prefixes.some(p => content.startsWith(p))) {
-    const parts = message.content.trim().split(/\s+/);
+  if (/^!(enlist|invite|recruit)\b/i.test(content)) {
+    const parts = content.split(/\s+/);
     const targetMention = parts[1];
 
     if (!targetMention) {
@@ -108,14 +160,31 @@ async function handleGuildMessage(message: Message) {
 
 async function handleDM(message: Message) {
   const userId = message.author.id;
-  const session = await getSession(userId);
+  const text = message.content.trim();
 
+  const session = await getSession(userId);
   if (session) {
     await handleEnlistmentDM(client, message, session);
     return;
   }
 
-  await handleInquiry(message);
+  if (isInquirySession(userId)) {
+    await handleInquiry(message);
+    return;
+  }
+
+  const lower = text.toLowerCase();
+  if (lower === "/inquiry" || lower === "!inquiry" || lower === "inquiry") {
+    startInquirySession(userId);
+    await message.reply(
+      "INQUIRY SESSION INITIATED. BEACON-2 INTELLIGENCE CORE ONLINE.\n\nAsk any question — I will respond using available intelligence data.\n\nType `exit` to end the session."
+    );
+    return;
+  }
+
+  await message.reply(
+    "BEACON-2 STANDING BY.\n\n• To begin an inquiry session: type `/inquiry` or use the `/inquiry` slash command\n• To initiate enlistment: contact a staff member to run `!enlist @you`"
+  );
 }
 
 client.on(Events.Error, (err) => {

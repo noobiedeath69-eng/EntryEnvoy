@@ -4,9 +4,37 @@ import { loreDocs } from "@workspace/db";
 import { openai } from "./openai.js";
 import { getConfig } from "./config.js";
 
+const INQUIRY_SESSIONS = new Set<string>();
+
+export function isInquirySession(userId: string): boolean {
+  return INQUIRY_SESSIONS.has(userId);
+}
+
+export function startInquirySession(userId: string): void {
+  INQUIRY_SESSIONS.add(userId);
+}
+
+export function endInquirySession(userId: string): void {
+  INQUIRY_SESSIONS.delete(userId);
+}
+
 export async function handleInquiry(message: Message): Promise<void> {
-  const question = message.content.trim();
-  if (!question) return;
+  const userId = message.author.id;
+  const text = message.content.trim();
+
+  if (!INQUIRY_SESSIONS.has(userId)) {
+    return;
+  }
+
+  if (text.toLowerCase() === "exit") {
+    endInquirySession(userId);
+    await message.reply(
+      "INQUIRY SESSION TERMINATED. RETURNING TO STANDBY.\n\nTo start a new session: `/inquiry`\nTo begin enlistment, contact a staff member to initiate the sequence."
+    );
+    return;
+  }
+
+  if (!text) return;
 
   await message.channel.sendTyping();
 
@@ -17,7 +45,6 @@ export async function handleInquiry(message: Message): Promise<void> {
 
   const systemPrompt = await getConfig("ai_system_prompt") ||
     "You are BEACON-2, an AI embedded in the EntryEnvoy command system. Answer questions using the provided lore. Be direct and tactical.";
-
   const lorePreamble = await getConfig("lore_preamble") || "INTELLIGENCE RETRIEVED:";
 
   try {
@@ -27,14 +54,13 @@ export async function handleInquiry(message: Message): Promise<void> {
       messages: [
         {
           role: "system",
-          content: `${systemPrompt}\n\n${lorePreamble}\n${loreContext}`,
+          content: `${systemPrompt}\n\n${lorePreamble}\n${loreContext}\n\n(User is in an active inquiry session. Reply "exit" to end.)`,
         },
-        { role: "user", content: question },
+        { role: "user", content: text },
       ],
     });
 
     const reply = resp.choices[0]?.message?.content ?? "No response generated.";
-
     const chunks = reply.match(/[\s\S]{1,1990}/g) ?? [reply];
     for (const chunk of chunks) {
       await message.reply(chunk);

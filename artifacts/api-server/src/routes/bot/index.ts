@@ -81,6 +81,26 @@ router.get("/guilds/:guildId/channels", async (req, res) => {
   }
 });
 
+router.get("/guilds/:guildId/roles", async (req, res) => {
+  const token = process.env.DISCORD_BOT_TOKEN;
+  const { guildId } = req.params;
+  if (!token) { res.json([]); return; }
+  try {
+    const resp = await fetch(`https://discord.com/api/v10/guilds/${guildId}/roles`, {
+      headers: { Authorization: `Bot ${token}` },
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      res.status(resp.status).json({ error: "Failed to fetch roles", details: err });
+      return;
+    }
+    const roles = (await resp.json()) as any[];
+    res.json(roles.filter(r => r.name !== "@everyone").map(r => ({ id: r.id, name: r.name, color: r.color, mentionable: r.mentionable })));
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+
 router.get("/guilds/:guildId/members", async (req, res) => {
   const token = process.env.DISCORD_BOT_TOKEN;
   const { guildId } = req.params;
@@ -129,7 +149,6 @@ router.get("/guilds/:guildId/channels/:channelId/messages", async (req, res) => 
     }
 
     const messages = (await resp.json()) as any[];
-    // Return oldest -> newest for UI readability
     const normalized = messages
       .slice()
       .reverse()
@@ -137,13 +156,23 @@ router.get("/guilds/:guildId/channels/:channelId/messages", async (req, res) => 
         id: m.id,
         content: m.content,
         timestamp: m.timestamp,
-        author: m.author
-          ? {
-              id: m.author.id,
-              username: m.author.username,
-              avatar: m.author.avatar ?? null,
-            }
-          : undefined,
+        author: m.author ? { id: m.author.id, username: m.author.username, avatar: m.author.avatar ?? null } : undefined,
+        attachments: (m.attachments ?? []).map((a: any) => ({
+          id: a.id,
+          url: a.url,
+          proxy_url: a.proxy_url,
+          filename: a.filename,
+          content_type: a.content_type ?? null,
+          width: a.width ?? null,
+          height: a.height ?? null,
+          size: a.size ?? null,
+        })),
+        embeds: (m.embeds ?? []).filter((e: any) => e.image || e.thumbnail || e.url).map((e: any) => ({
+          type: e.type,
+          url: e.url ?? null,
+          image: e.image ? { url: e.image.url, proxy_url: e.image.proxy_url } : null,
+          thumbnail: e.thumbnail ? { url: e.thumbnail.url, proxy_url: e.thumbnail.proxy_url } : null,
+        })),
       }));
 
     res.json(normalized);
@@ -171,7 +200,10 @@ router.post("/guilds/:guildId/channels/:channelId/send", async (req, res) => {
         Authorization: `Bot ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        allowed_mentions: { parse: ["roles", "users", "everyone"] },
+      }),
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
@@ -226,6 +258,19 @@ router.get("/dm/:userId/messages", async (req, res) => {
         content: m.content,
         timestamp: m.timestamp,
         author: m.author ? { id: m.author.id, username: m.author.username, avatar: m.author.avatar ?? null } : undefined,
+        attachments: (m.attachments ?? []).map((a: any) => ({
+          id: a.id,
+          url: a.url,
+          proxy_url: a.proxy_url,
+          filename: a.filename,
+          content_type: a.content_type ?? null,
+          width: a.width ?? null,
+          height: a.height ?? null,
+        })),
+        embeds: (m.embeds ?? []).filter((e: any) => e.image || e.thumbnail).map((e: any) => ({
+          image: e.image ? { url: e.image.url } : null,
+          thumbnail: e.thumbnail ? { url: e.thumbnail.url } : null,
+        })),
       }));
 
     res.json(normalized);

@@ -6,7 +6,7 @@ let lastFetch = 0;
 
 export async function getConfig(key: string): Promise<string> {
   const now = Date.now();
-  if (now - lastFetch > 30_000) {
+  if (now - lastFetch > 5_000) {
     const rows = await db.select().from(botResponseConfigs);
     configCache = {};
     for (const row of rows) {
